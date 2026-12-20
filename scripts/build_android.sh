@@ -124,7 +124,7 @@ echo "==> 开始编译 Android libbox.aar (v${VERSION})..."
   export PATH="$GOPATH_BIN:$PATH"
 
   echo "==> 安装 gomobile / gobind (make lib_install)..."
-  make lib_install
+  make VERSION="${VERSION}" lib_install
 
   if [ -z "${LIBBOX_PLATFORMS:-}" ]; then
     echo "==> 编译全架构 Android libbox.aar (arm64-v8a / armeabi-v7a / x86_64 / x86)..."

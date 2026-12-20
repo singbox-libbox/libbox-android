@@ -150,11 +150,14 @@ jobs:
             exit 1
           fi
           echo "dir=${SRC_DIR}" >> "$GITHUB_OUTPUT"
+          GO_VERSION="$(./scripts/resolve_go_version.sh "${SRC_DIR}")"
+          echo "go_version=${GO_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved sing-box Go version: ${GO_VERSION}"
 
-      - name: Set up Go from sing-box/go.mod
+      - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: sing-box-src/sing-box/go.mod
+          go-version: ${{ steps.sing_box.outputs.go_version }}
           check-latest: true
           cache-dependency-path: sing-box-src/sing-box/go.sum
 
@@ -238,11 +241,14 @@ jobs:
           COMMIT_SHA="$(git -C "${SRC_DIR}" rev-parse HEAD)"
           echo "dir=${SRC_DIR}" >> "$GITHUB_OUTPUT"
           echo "commit=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+          GO_VERSION="$(./scripts/resolve_go_version.sh "${SRC_DIR}")"
+          echo "go_version=${GO_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved sing-box Go version: ${GO_VERSION}"
 
-      - name: Set up Go from sing-box/go.mod
+      - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: sing-box-src/sing-box/go.mod
+          go-version: ${{ steps.sing_box.outputs.go_version }}
           check-latest: true
           cache-dependency-path: sing-box-src/sing-box/go.sum
 
