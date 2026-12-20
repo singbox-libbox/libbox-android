@@ -80,6 +80,12 @@ For a faster single-ABI local build (e.g. `arm64-v8a` only), set `LIBBOX_PLATFOR
 LIBBOX_PLATFORMS=android/arm64 ./scripts/build_android.sh /path/to/sing-box 1.14.10 /tmp/libbox-release
 ```
 
+## Related Projects
+
+- **[libbox-apple](https://github.com/singbox-libbox/libbox-apple)**: Prebuilt Apple `Libbox.xcframework` (`macOS`, `iOS`, `tvOS`) Swift Package distribution for sing-box.
+- **[ClashSingApp](https://github.com/clash-sing/clash_sing_app)**: A high-performance cross-platform proxy client developed with Flutter and powered by sing-box, featuring Clash config support.
+- **[flutter_sing_box](https://github.com/clash-sing/flutter_sing_box)**: The specialized Flutter plugin for sing-box integration, providing efficient kernel communication.
+
 ## License
 
 See [LICENSE](./LICENSE).
