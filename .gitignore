@@ -5,6 +5,7 @@
 **/build/
 !**/src/**/build/
 dist/
+/sing-box-src/
 
 # Ignore Gradle GUI config
 gradle-app.setting
