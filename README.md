@@ -6,8 +6,8 @@ Prebuilt Android `libbox.aar` (GitHub Releases + JitPack Maven) distribution for
 
 ## Current Release
 
-- **sing-box version**: `v1.13.6`
-- **Maven / JitPack version**: `1.13.6`
+- **sing-box version**: `v1.13.7`
+- **Maven / JitPack version**: `1.13.7`
 - **Supported ABIs**: `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`minSdk 24`)
 
 ## Gradle / JitPack Usage
@@ -26,7 +26,7 @@ Then add the dependency in your module's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.singbox-libbox:libbox-android:1.13.6")
+    implementation("com.github.singbox-libbox:libbox-android:1.13.7")
 }
 ```
 
@@ -34,7 +34,7 @@ Or in Groovy `build.gradle`:
 
 ```groovy
 dependencies {
-    implementation 'com.github.singbox-libbox:libbox-android:1.13.6'
+    implementation 'com.github.singbox-libbox:libbox-android:1.13.7'
 }
 ```
 
@@ -57,13 +57,13 @@ dependencies {
 ### 方式三：GitHub CLI (`gh`) 触发
 ```bash
 # 指定版本编译发布
-gh workflow run release.yml -f sing_box_tag=v1.13.6
+gh workflow run release.yml -f sing_box_tag=v1.13.7
 
 # 自动同步最新正式版
 gh workflow run release.yml
 
 # 覆盖已有同名 tag / Release
-gh workflow run release.yml -f sing_box_tag=v1.13.6 -f overwrite=true
+gh workflow run release.yml -f sing_box_tag=v1.13.7 -f overwrite=true
 ```
 
 ## Rebuilding Locally
@@ -71,13 +71,13 @@ gh workflow run release.yml -f sing_box_tag=v1.13.6 -f overwrite=true
 Requires Go (matching `sing-box/go.mod`), OpenJDK 17, and Android SDK + NDK `r28` (`28.0.13004108`):
 
 ```bash
-./scripts/build_android.sh /path/to/sing-box 1.13.6 /tmp/libbox-release
+./scripts/build_android.sh /path/to/sing-box 1.13.7 /tmp/libbox-release
 ```
 
 For a faster single-ABI local build (e.g. `arm64-v8a` only), set `LIBBOX_PLATFORMS`:
 
 ```bash
-LIBBOX_PLATFORMS=android/arm64 ./scripts/build_android.sh /path/to/sing-box 1.13.6 /tmp/libbox-release
+LIBBOX_PLATFORMS=android/arm64 ./scripts/build_android.sh /path/to/sing-box 1.13.7 /tmp/libbox-release
 ```
 
 ## License
