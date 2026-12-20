@@ -13,11 +13,11 @@ plugins {
 
 def repoSlug = 'singbox-libbox/libbox-android'
 def artifactName = 'libbox-android'
-def aarSha256 = '8cb4e0e882a5742f4301542ddea0c5f38d4db6d94fa72ad55eada59a65bd44a3'
+def aarSha256 = 'e6e76057d7a7df45591fa92bf33d4e5ce61b99ed5c93489f35b004bc98866b05'
 def sourcesSha256 = 'e81f589b79c400afeada8e00efd9e9290fc4c56f9e5c2731474d85fe0ab83074'
 
 group = 'com.github.singbox-libbox'
-version = '1.12.4'
+version = '1.12.5'
 
 String computeSha256(File file) {
     def digest = MessageDigest.getInstance('SHA-256')
