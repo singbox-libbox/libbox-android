@@ -88,7 +88,9 @@ def downloadLibboxArtifacts = tasks.register('downloadLibboxArtifacts') {
     doLast {
         def baseUrl = "https://github.com/${repoSlug}/releases/download/${version}"
         ensureReleaseArtifact(file("$rootDir/libbox.aar"), "${baseUrl}/libbox.aar", aarSha256)
-        ensureReleaseArtifact(file("$rootDir/libbox-sources.jar"), "${baseUrl}/libbox-sources.jar", sourcesSha256)
+        if (sourcesSha256) {
+            ensureReleaseArtifact(file("$rootDir/libbox-sources.jar"), "${baseUrl}/libbox-sources.jar", sourcesSha256)
+        }
     }
 }
 
@@ -105,8 +107,10 @@ publishing {
         maven(MavenPublication) {
             artifactId = artifactName
             artifact("$rootDir/libbox.aar")
-            artifact("$rootDir/libbox-sources.jar") {
-                classifier = 'sources'
+            if (sourcesSha256) {
+                artifact("$rootDir/libbox-sources.jar") {
+                    classifier = 'sources'
+                }
             }
         }
     }

@@ -17,6 +17,9 @@ fi
 VERSION="${1#v}"
 AAR_SHA256="$2"
 SOURCES_SHA256="$3"
+if [ "$SOURCES_SHA256" = "none" ]; then
+  SOURCES_SHA256=""
+fi
 REPO_SLUG="${4:-singbox-libbox/libbox-android}"
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -29,8 +32,8 @@ if [[ ! "$AAR_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
-if [[ ! "$SOURCES_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-  echo "错误: libbox-sources.jar SHA-256 格式非法（应为 64 位小写十六进制）: $SOURCES_SHA256" >&2
+if [ -n "$SOURCES_SHA256" ] && [[ ! "$SOURCES_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "错误: libbox-sources.jar SHA-256 格式非法（应为 64 位小写十六进制、空字符串或 none）: $SOURCES_SHA256" >&2
   exit 1
 fi
 
