@@ -13,7 +13,7 @@ plugins {
 
 def repoSlug = 'singbox-libbox/libbox-android'
 def artifactName = 'libbox-android'
-def aarSha256 = '31151e3600f6a5844d50cde7b8e5c0b45a45aa0cb4592532898f23f76b0b2326'
+def aarSha256 = 'f5cc11c29327651560d78cb1d70d46625d9da042c72099148e97b1215eca0fa7'
 def sourcesSha256 = 'c9ac69de6c830756627ca5781c150d8b494fc621067bbfe982592e01b82f0906'
 
 group = 'com.github.singbox-libbox'
