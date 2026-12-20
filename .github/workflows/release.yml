@@ -1,0 +1,511 @@
+name: Build and Release Libbox
+
+on:
+  workflow_dispatch:
+    inputs:
+      sing_box_tag:
+        description: 'sing-box tag (e.g. v1.14.10 or 1.14.10; leave empty for latest stable release)'
+        required: false
+        default: ''
+        type: string
+      overwrite:
+        description: 'Overwrite existing tag and GitHub Release if already published'
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    - cron: '0 20 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-libbox-android
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve Target Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_build: ${{ steps.resolve.outputs.should_build }}
+      version: ${{ steps.resolve.outputs.version }}
+      sing_box_tag: ${{ steps.resolve.outputs.sing_box_tag }}
+      overwrite: ${{ steps.resolve.outputs.overwrite }}
+
+    steps:
+      - name: Checkout libbox-android
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Resolve and validate target sing-box tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RAW_TAG: ${{ inputs.sing_box_tag }}
+          RAW_OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          set -euo pipefail
+
+          TRIMMED="$(printf '%s' "${RAW_TAG:-}" | tr -d '[:space:]')"
+          if [ -n "$TRIMMED" ]; then
+            VERSION="${TRIMMED#v}"
+          else
+            LATEST_TAG="$(gh api repos/SagerNet/sing-box/releases/latest --jq .tag_name)"
+            LATEST_TRIMMED="$(printf '%s' "$LATEST_TAG" | tr -d '[:space:]')"
+            VERSION="${LATEST_TRIMMED#v}"
+            echo "Resolved latest SagerNet/sing-box stable release: ${LATEST_TRIMMED}"
+          fi
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid sing_box_tag: '${RAW_TAG:-$VERSION}'. Expected format like v1.14.10 or 1.14.10."
+            exit 1
+          fi
+
+          SING_BOX_TAG="v${VERSION}"
+          OVERWRITE="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${RAW_OVERWRITE:-false}" = "true" ]; then
+            OVERWRITE="true"
+          fi
+
+          if ! git ls-remote --exit-code --tags https://github.com/SagerNet/sing-box.git "refs/tags/${SING_BOX_TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${SING_BOX_TAG} was not found in SagerNet/sing-box."
+            exit 1
+          fi
+
+          TAG_EXISTS=false
+          RELEASE_EXISTS=false
+          if git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null; then
+            TAG_EXISTS=true
+          fi
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+          fi
+
+          if [ "$TAG_EXISTS" = "true" ] || [ "$RELEASE_EXISTS" = "true" ]; then
+            if [ "$EVENT_NAME" = "schedule" ]; then
+              echo "Libbox ${VERSION} is already published (tag=${TAG_EXISTS}, release=${RELEASE_EXISTS}); skipping scheduled build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+              echo "sing_box_tag=${SING_BOX_TAG}" >> "$GITHUB_OUTPUT"
+              echo "overwrite=false" >> "$GITHUB_OUTPUT"
+              cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Libbox ${VERSION} Sync Skipped
+
+          \`${VERSION}\` is already up to date with [SagerNet/sing-box ${SING_BOX_TAG}](https://github.com/SagerNet/sing-box/releases/tag/${SING_BOX_TAG}).
+          EOF
+              exit 0
+            fi
+
+            if [ "$OVERWRITE" != "true" ]; then
+              echo "::error::Tag/Release ${VERSION} already exists (tag=${TAG_EXISTS}, release=${RELEASE_EXISTS}). Re-run with overwrite=true to rebuild and replace."
+              exit 1
+            fi
+          fi
+
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "sing_box_tag=${SING_BOX_TAG}" >> "$GITHUB_OUTPUT"
+          echo "overwrite=${OVERWRITE}" >> "$GITHUB_OUTPUT"
+          echo "Target resolved: sing-box ${SING_BOX_TAG} -> libbox-android ${VERSION} (overwrite=${OVERWRITE})"
+
+  build:
+    name: Build Android AAR (${{ matrix.go_arch }})
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        go_arch:
+          - arm64
+          - arm
+          - amd64
+          - "386"
+
+    steps:
+      - name: Checkout libbox-android
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Clone SagerNet/sing-box at exact tag
+        id: sing_box
+        env:
+          SING_BOX_TAG: ${{ needs.prepare.outputs.sing_box_tag }}
+        run: |
+          set -euo pipefail
+          SRC_DIR="${RUNNER_TEMP}/sing-box-src/sing-box"
+          rm -rf "${RUNNER_TEMP}/sing-box-src"
+          mkdir -p "${RUNNER_TEMP}/sing-box-src"
+          git clone --branch "${SING_BOX_TAG}" --depth 1 https://github.com/SagerNet/sing-box.git "${SRC_DIR}"
+          DESC_TAG="$(git -C "${SRC_DIR}" describe --tags --exact-match)"
+          if [ "$DESC_TAG" != "${SING_BOX_TAG}" ]; then
+            echo "::error::Checked out sing-box tag (${DESC_TAG}) does not match requested tag (${SING_BOX_TAG})."
+            exit 1
+          fi
+          echo "dir=${SRC_DIR}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go from sing-box/go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ steps.sing_box.outputs.dir }}/go.mod
+          check-latest: true
+          cache-dependency-path: ${{ steps.sing_box.outputs.dir }}/go.sum
+
+      - name: Set up OpenJDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android NDK r28
+        id: setup_ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+
+      - name: Ensure Android SDK license marker
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "::error::Android SDK directory not found at ${SDK_DIR}"
+            exit 1
+          fi
+          if [ ! -f "${SDK_DIR}/licenses/android-sdk-license" ]; then
+            SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+            if [ -x "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" --licenses >/dev/null || true
+            fi
+          fi
+          if [ ! -f "${SDK_DIR}/licenses/android-sdk-license" ]; then
+            mkdir -p "${SDK_DIR}/licenses"
+            printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n' > "${SDK_DIR}/licenses/android-sdk-license"
+          fi
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+
+      - name: Build single-ABI libbox.aar
+        env:
+          SING_BOX_DIR: ${{ steps.sing_box.outputs.dir }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GO_ARCH: ${{ matrix.go_arch }}
+          ANDROID_NDK_HOME: ${{ steps.setup_ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/dist-${GO_ARCH}"
+          LIBBOX_PLATFORMS="android/${GO_ARCH}" ./scripts/build_android.sh "${SING_BOX_DIR}" "${VERSION}" "${OUT_DIR}"
+
+      - name: Upload single-ABI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libbox-android-${{ matrix.go_arch }}
+          path: ${{ runner.temp }}/dist-${{ matrix.go_arch }}
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Merge, Publish, and Verify JitPack
+    needs:
+      - prepare
+      - build
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout libbox-android
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Clone SagerNet/sing-box at exact tag
+        id: sing_box
+        env:
+          SING_BOX_TAG: ${{ needs.prepare.outputs.sing_box_tag }}
+        run: |
+          set -euo pipefail
+          SRC_DIR="${RUNNER_TEMP}/sing-box-src/sing-box"
+          rm -rf "${RUNNER_TEMP}/sing-box-src"
+          mkdir -p "${RUNNER_TEMP}/sing-box-src"
+          git clone --branch "${SING_BOX_TAG}" --depth 1 https://github.com/SagerNet/sing-box.git "${SRC_DIR}"
+          COMMIT_SHA="$(git -C "${SRC_DIR}" rev-parse HEAD)"
+          echo "dir=${SRC_DIR}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go from sing-box/go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ steps.sing_box.outputs.dir }}/go.mod
+          check-latest: true
+          cache-dependency-path: ${{ steps.sing_box.outputs.dir }}/go.sum
+
+      - name: Set up OpenJDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Download per-architecture AAR artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libbox-android-*
+          path: ${{ runner.temp }}/arch-artifacts
+
+      - name: Merge multi-ABI libbox.aar
+        id: merge
+        env:
+          SING_BOX_DIR: ${{ steps.sing_box.outputs.dir }}
+        run: |
+          set -euo pipefail
+          ARTIFACTS_DIR="${RUNNER_TEMP}/arch-artifacts"
+          DIST_DIR="${RUNNER_TEMP}/dist"
+          rm -rf "${DIST_DIR}"
+          mkdir -p "${DIST_DIR}"
+
+          ./scripts/merge_aar.sh "${SING_BOX_DIR}" "${DIST_DIR}" \
+            "${ARTIFACTS_DIR}/libbox-android-arm64/libbox.aar" \
+            "${ARTIFACTS_DIR}/libbox-android-arm/libbox.aar" \
+            "${ARTIFACTS_DIR}/libbox-android-amd64/libbox.aar" \
+            "${ARTIFACTS_DIR}/libbox-android-386/libbox.aar"
+
+          cp "${ARTIFACTS_DIR}/libbox-android-arm64/libbox-sources.jar" "${DIST_DIR}/libbox-sources.jar"
+          cp "${ARTIFACTS_DIR}/libbox-android-arm64/libbox-sources.jar.sha256" "${DIST_DIR}/libbox-sources.jar.sha256"
+
+          AAR_PATH="${DIST_DIR}/libbox.aar"
+          SOURCES_PATH="${DIST_DIR}/libbox-sources.jar"
+          AAR_SHA256="$(tr -d '[:space:]' < "${DIST_DIR}/libbox.aar.sha256")"
+          SOURCES_SHA256="$(tr -d '[:space:]' < "${DIST_DIR}/libbox-sources.jar.sha256")"
+          AAR_SIZE="$(stat -c%s "${AAR_PATH}")"
+
+          echo "dist_dir=${DIST_DIR}" >> "$GITHUB_OUTPUT"
+          echo "aar_path=${AAR_PATH}" >> "$GITHUB_OUTPUT"
+          echo "sources_path=${SOURCES_PATH}" >> "$GITHUB_OUTPUT"
+          echo "aar_sha256=${AAR_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "sources_sha256=${SOURCES_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "aar_size=${AAR_SIZE}" >> "$GITHUB_OUTPUT"
+
+      - name: Update Gradle metadata and run local publishToMavenLocal check
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          AAR_PATH: ${{ steps.merge.outputs.aar_path }}
+          SOURCES_PATH: ${{ steps.merge.outputs.sources_path }}
+          AAR_SHA256: ${{ steps.merge.outputs.aar_sha256 }}
+          SOURCES_SHA256: ${{ steps.merge.outputs.sources_sha256 }}
+        run: |
+          set -euo pipefail
+          ./scripts/update_package.sh "${VERSION}" "${AAR_SHA256}" "${SOURCES_SHA256}" "${GITHUB_REPOSITORY}"
+
+          REPO_OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO_NAME="${GITHUB_REPOSITORY##*/}"
+          LOCAL_M2="${RUNNER_TEMP}/m2-verify"
+          rm -rf "${LOCAL_M2}"
+
+          cleanup_local_artifacts() {
+            rm -f ./libbox.aar ./libbox-sources.jar
+          }
+          trap cleanup_local_artifacts EXIT
+
+          cp "${AAR_PATH}" ./libbox.aar
+          cp "${SOURCES_PATH}" ./libbox-sources.jar
+          ./gradlew publishToMavenLocal "-Dmaven.repo.local=${LOCAL_M2}" --no-daemon
+
+          PUB_DIR="${LOCAL_M2}/com/github/${REPO_OWNER}/${REPO_NAME}/${VERSION}"
+          for f in "${REPO_NAME}-${VERSION}.aar" "${REPO_NAME}-${VERSION}-sources.jar" "${REPO_NAME}-${VERSION}.pom"; do
+            if [ ! -f "${PUB_DIR}/${f}" ]; then
+              echo "::error::Expected Maven artifact missing after publishToMavenLocal: ${PUB_DIR}/${f}"
+              exit 1
+            fi
+          done
+          cleanup_local_artifacts
+          trap - EXIT
+          echo "Verified local Gradle publishToMavenLocal output in ${PUB_DIR}"
+
+      - name: Commit and push metadata to main
+        id: commit
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add build.gradle settings.gradle README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): Libbox ${VERSION}"
+            git push origin HEAD:main
+          fi
+
+          TARGET_SHA="$(git rev-parse HEAD)"
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Main HEAD SHA: ${TARGET_SHA}"
+
+      - name: Publish GitHub Release and Git tag (race-free)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SING_BOX_TAG: ${{ needs.prepare.outputs.sing_box_tag }}
+          SING_BOX_COMMIT: ${{ steps.sing_box.outputs.commit }}
+          OVERWRITE: ${{ needs.prepare.outputs.overwrite }}
+          DIST_DIR: ${{ steps.merge.outputs.dist_dir }}
+          AAR_SHA256: ${{ steps.merge.outputs.aar_sha256 }}
+          SOURCES_SHA256: ${{ steps.merge.outputs.sources_sha256 }}
+          AAR_SIZE: ${{ steps.merge.outputs.aar_size }}
+          TARGET_SHA: ${{ steps.commit.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          REPO_OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO_NAME="${GITHUB_REPOSITORY##*/}"
+          NOTES_PATH="${DIST_DIR}/RELEASE_NOTES.md"
+
+          cat > "${NOTES_PATH}" <<EOF
+          Prebuilt multi-ABI Android \`libbox.aar\` compiled from [SagerNet/sing-box ${SING_BOX_TAG}](https://github.com/SagerNet/sing-box/releases/tag/${SING_BOX_TAG}) (\`${SING_BOX_COMMIT}\`).
+
+          ### Supported ABIs
+          - \`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`, \`x86\` (\`minSdk 24\`)
+
+          ### Gradle / JitPack
+          \`\`\`kotlin
+          dependencies {
+              implementation("com.github.${REPO_OWNER}:${REPO_NAME}:${VERSION}")
+          }
+          \`\`\`
+
+          \`\`\`groovy
+          dependencies {
+              implementation 'com.github.${REPO_OWNER}:${REPO_NAME}:${VERSION}'
+          }
+          \`\`\`
+
+          ### Asset Checksums (SHA-256)
+          - \`libbox.aar\`: \`${AAR_SHA256}\`
+          - \`libbox-sources.jar\`: \`${SOURCES_SHA256}\`
+          EOF
+
+          ASSETS=(
+            "${DIST_DIR}/libbox.aar"
+            "${DIST_DIR}/libbox-sources.jar"
+            "${DIST_DIR}/libbox.aar.sha256"
+            "${DIST_DIR}/libbox-sources.jar.sha256"
+          )
+
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" "${ASSETS[@]}" --clobber
+            REMOTE_SIZE="$(gh release view "${VERSION}" --json assets --jq '.assets[] | select(.name == "libbox.aar") | .size')"
+            if [ "${REMOTE_SIZE}" != "${AAR_SIZE}" ]; then
+              echo "::error::Uploaded libbox.aar size mismatch: GitHub=${REMOTE_SIZE}, local=${AAR_SIZE}"
+              exit 1
+            fi
+            git tag -f -a "${VERSION}" -m "Libbox ${VERSION}" "${TARGET_SHA}"
+            git push origin "refs/tags/${VERSION}" --force
+            gh release edit "${VERSION}" \
+              --draft=false \
+              --target "${TARGET_SHA}" \
+              --title "Libbox ${VERSION}" \
+              --notes-file "${NOTES_PATH}"
+          else
+            # 先创建 Draft Release 并完成 100MB+ 资产上传与字节数校验，再推 Tag 并公开 Release，
+            # 防止 Tag 暴露瞬间 JitPack 拉取到 404。
+            gh release create "${VERSION}" "${ASSETS[@]}" \
+              --draft \
+              --target "${TARGET_SHA}" \
+              --title "Libbox ${VERSION}" \
+              --notes-file "${NOTES_PATH}"
+            REMOTE_SIZE="$(gh release view "${VERSION}" --json assets --jq '.assets[] | select(.name == "libbox.aar") | .size')"
+            if [ "${REMOTE_SIZE}" != "${AAR_SIZE}" ]; then
+              echo "::error::Uploaded draft libbox.aar size mismatch: GitHub=${REMOTE_SIZE}, local=${AAR_SIZE}"
+              exit 1
+            fi
+            if [ "$OVERWRITE" = "true" ]; then
+              git tag -f -a "${VERSION}" -m "Libbox ${VERSION}" "${TARGET_SHA}"
+              git push origin "refs/tags/${VERSION}" --force
+            else
+              git tag -a "${VERSION}" -m "Libbox ${VERSION}" "${TARGET_SHA}"
+              git push origin "refs/tags/${VERSION}"
+            fi
+            gh release edit "${VERSION}" --draft=false --target "${TARGET_SHA}"
+          fi
+
+      - name: Verify Release assets, trigger and verify JitPack, and write summary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SING_BOX_TAG: ${{ needs.prepare.outputs.sing_box_tag }}
+          OVERWRITE: ${{ needs.prepare.outputs.overwrite }}
+          AAR_SHA256: ${{ steps.merge.outputs.aar_sha256 }}
+          SOURCES_SHA256: ${{ steps.merge.outputs.sources_sha256 }}
+          AAR_SIZE: ${{ steps.merge.outputs.aar_size }}
+        run: |
+          set -euo pipefail
+          REPO_OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO_NAME="${GITHUB_REPOSITORY##*/}"
+
+          AAR_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/libbox.aar"
+          SOURCES_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/libbox-sources.jar"
+          curl -fsSLI "${AAR_URL}" >/dev/null
+          curl -fsSLI "${SOURCES_URL}" >/dev/null
+
+          JITPACK_BASE="https://jitpack.io/com/github/${REPO_OWNER}/${REPO_NAME}/${VERSION}"
+          JITPACK_API="https://jitpack.io/api/builds/com.github.${REPO_OWNER}/${REPO_NAME}/${VERSION}"
+          JITPACK_AAR_URL="${JITPACK_BASE}/${REPO_NAME}-${VERSION}.aar"
+
+          echo "==> 触发 JitPack 惰性构建: ${JITPACK_BASE}/"
+          curl -fsSL --max-time 60 "${JITPACK_BASE}/" >/dev/null 2>&1 || true
+
+          JITPACK_BUILD_STATUS="pending"
+          for attempt in $(seq 1 30); do
+            BODY="$(curl -fsSL --max-time 60 "${JITPACK_API}" 2>/dev/null || true)"
+            STATUS="$(printf '%s' "$BODY" | python3 -c 'import json, sys; data = sys.stdin.read().strip(); print(json.loads(data).get("status", "") if data.startswith("{") else "")' 2>/dev/null || true)"
+
+            if [ "$STATUS" = "ok" ]; then
+              JITPACK_BUILD_STATUS="ok"
+              break
+            elif [ "$STATUS" = "error" ]; then
+              echo "::error::JitPack build failed. Check build log: ${JITPACK_BASE}/build.log"
+              exit 1
+            fi
+
+            echo "JitPack status (${attempt}/30): ${STATUS:-unknown}; waiting 30s..."
+            sleep 30
+          done
+
+          if [ "$JITPACK_BUILD_STATUS" != "ok" ]; then
+            echo "::error::Timed out waiting for JitPack build (${JITPACK_API})"
+            exit 1
+          fi
+
+          REMOTE_LEN="$(curl -fsSLI --max-time 90 "${JITPACK_AAR_URL}" | awk 'BEGIN{IGNORECASE=1} /^content-length:/ {gsub(/\r/, "", $2); val=$2} END{print val}')"
+          if [ -z "$REMOTE_LEN" ]; then
+            echo "::error::Failed to read Content-Length from JitPack artifact: ${JITPACK_AAR_URL}"
+            exit 1
+          fi
+
+          if [ "$REMOTE_LEN" = "$AAR_SIZE" ]; then
+            JITPACK_SUMMARY="ok (${REMOTE_LEN} bytes verified)"
+          elif [ "$OVERWRITE" = "true" ]; then
+            echo "::warning::JitPack returned cached artifact size (${REMOTE_LEN} bytes) instead of newly uploaded size (${AAR_SIZE} bytes); public JitPack tags are immutable once status=ok."
+            JITPACK_SUMMARY="cached previous build (${REMOTE_LEN} bytes; public JitPack tags are immutable once ok)"
+          else
+            echo "::error::JitPack artifact size mismatch: JitPack=${REMOTE_LEN}, local=${AAR_SIZE}"
+            exit 1
+          fi
+
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Libbox ${VERSION} Release Summary
+
+          | Field | Value |
+          | --- | --- |
+          | sing-box tag | \`${SING_BOX_TAG}\` |
+          | Maven / JitPack coordinate | \`com.github.${REPO_OWNER}:${REPO_NAME}:${VERSION}\` |
+          | libbox.aar | [Download](${AAR_URL}) (\`${AAR_SIZE}\` bytes) |
+          | libbox.aar SHA-256 | \`${AAR_SHA256}\` |
+          | libbox-sources.jar | [Download](${SOURCES_URL}) |
+          | libbox-sources.jar SHA-256 | \`${SOURCES_SHA256}\` |
+          | JitPack verification | ${JITPACK_SUMMARY} |
+          EOF

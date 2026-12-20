@@ -1,0 +1,32 @@
+.DS_Store
+.gradle/
+.gradletasknamecache
+.idea/
+**/build/
+!**/src/**/build/
+dist/
+
+# Ignore Gradle GUI config
+gradle-app.setting
+
+# Keep Gradle wrapper files
+!gradle-wrapper.jar
+!gradle-wrapper.properties
+
+# Eclipse Gradle plugin generated files
+.project
+.classpath
+local.properties
+
+# Binary artifacts are distributed via GitHub Releases, never committed to Git
+*.aar
+*-sources.jar
+*.sha256
+
+# Personal local agent configs
+/.claude/skills/gitnexus/
+/.claude/settings.local.json
+/.gitnexusrc
+/CLAUDE.local.md
+/AGENTS.md
+/CLAUDE.md
